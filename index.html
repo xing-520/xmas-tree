@@ -69,7 +69,18 @@
     background:linear-gradient(90deg,rgba(242,212,154,0),rgba(242,212,154,.45) 22%,rgba(255,236,196,.85) 50%,rgba(242,212,154,.45) 78%,rgba(242,212,154,0));
     opacity:.75;
   }
-  .cd{display:flex;align-items:flex-start;gap:clamp(4px,1vw,10px);margin-top:2px;min-height:46px}
+  .to{
+    margin:0 0 2px;
+    font-size:clamp(11px,1vw,13px);
+    letter-spacing:.34em;text-indent:.34em;
+    color:rgba(242,212,154,.78);
+    text-shadow:0 0 18px rgba(255,196,110,.28);
+  }
+  .cd{position:relative;display:flex;align-items:center;justify-content:center;height:54px;margin-top:2px}
+  .cd-count{display:flex;align-items:flex-start;gap:clamp(4px,1vw,10px)}
+  .cd-today{display:none;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+  body.xmas .cd-count{display:none}
+  body.xmas .cd-today{display:flex}
   .cd-item{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:2.6ch}
   .num{
     font-size:clamp(20px,2.35vw,30px);
@@ -91,11 +102,17 @@
     color:rgba(242,212,154,.3);
   }
   .today{
-    font-size:clamp(20px,2.35vw,30px);
-    line-height:1.35;
-    letter-spacing:.18em;text-indent:.18em;
+    font-size:clamp(20px,2.2vw,28px);
+    line-height:1.2;
+    letter-spacing:.2em;text-indent:.2em;
     color:#ffe6b8;
     text-shadow:0 0 24px rgba(255,190,100,.4);
+  }
+  .today-sub{
+    font-family:"Microsoft YaHei","PingFang SC",sans-serif;
+    font-size:10px;
+    letter-spacing:.3em;text-indent:.3em;
+    color:rgba(240,214,166,.5);
   }
   .hint{
     margin:2px 0 0;
@@ -115,17 +132,24 @@
 <canvas id="scene" aria-hidden="true"></canvas>
 <div class="vignette"></div>
 <div id="ui">
+  <p class="to" id="to-line" hidden></p>
   <h1>Merry Christmas</h1>
   <p class="cn">圣 诞 快 乐</p>
   <div class="rule"></div>
   <div class="cd" id="cd">
-    <div class="cd-item"><span class="num" id="cd-d">--</span><span class="lab">天</span></div>
-    <span class="sep">:</span>
-    <div class="cd-item"><span class="num" id="cd-h">--</span><span class="lab">时</span></div>
-    <span class="sep">:</span>
-    <div class="cd-item"><span class="num" id="cd-m">--</span><span class="lab">分</span></div>
-    <span class="sep">:</span>
-    <div class="cd-item"><span class="num" id="cd-s">--</span><span class="lab">秒</span></div>
+    <div class="cd-count">
+      <div class="cd-item"><span class="num" id="cd-d">--</span><span class="lab">天</span></div>
+      <span class="sep">:</span>
+      <div class="cd-item"><span class="num" id="cd-h">--</span><span class="lab">时</span></div>
+      <span class="sep">:</span>
+      <div class="cd-item"><span class="num" id="cd-m">--</span><span class="lab">分</span></div>
+      <span class="sep">:</span>
+      <div class="cd-item"><span class="num" id="cd-s">--</span><span class="lab">秒</span></div>
+    </div>
+    <div class="cd-today">
+      <span class="today">圣 诞 快 乐</span>
+      <span class="today-sub" id="today-sub">今天就是圣诞节</span>
+    </div>
   </div>
   <p class="hint">移动鼠标 · 点击放烟花 · 按 F 全屏</p>
 </div>
@@ -143,6 +167,16 @@
   var cdM = document.getElementById('cd-m');
   var cdS = document.getElementById('cd-s');
   var reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  var params = new URLSearchParams(window.location.search);
+  var toName = (params.get('to') || '').trim().slice(0, 16);
+  var forceXmas = params.get('xmas') === '1';
+  if (toName) {
+    var toLine = document.getElementById('to-line');
+    toLine.textContent = '致 ' + toName;
+    toLine.hidden = false;
+    document.title = 'Merry Christmas · ' + toName;
+  }
 
   var TAU = Math.PI * 2;
   function rand(a, b) { return a + Math.random() * (b - a); }
@@ -203,7 +237,7 @@
 
   var W = 0, H = 0, DPR = 1;
   var tree = { cx: 0, top: 0, base: 0, h: 0, halfW: 0 };
-  var parts = [], baseRing = [], garland = [], dust = [], mist = [], starParts = [];
+  var parts = [], baseRing = [], garland = [], dust = [], mist = [], starParts = [], xmasParts = [];
   var starC = { x: 0, y: 0, r: 24 };
   var snow = [], stars = [], bokeh = [];
   var sparks = [], fw = [], flashes = [];
@@ -211,6 +245,14 @@
   var pointer = { x: 0, y: 0, active: false };
   var startedAt = performance.now();
   var lastUiH = 0;
+
+  var xmasOn = false;
+  var xmasAlpha = 0;
+  var pending = [];
+  var burstAt = -1e9;
+  var lastAutoBoom = 0;
+  var breathK = 1;
+  var aurora = null;
 
   function radiusAt(t) {
     return tree.halfW * Math.pow(clamp(t, 0, 1), 1.05);
@@ -397,6 +439,57 @@
         });
       }
     }
+
+    // extra golden dust that only shows on Christmas Day
+    xmasParts = [];
+    var xn = Math.round(clamp((W * H) / 2600, 200, 520));
+    for (var x = 0; x < xn; x++) {
+      var xt = Math.sqrt(Math.random());
+      var xr = radiusAt(xt);
+      var xa = rand(0, TAU);
+      xmasParts.push({
+        x: cx + Math.sin(xa) * xr * (0.35 + 0.65 * Math.sqrt(Math.random())),
+        y: top + xt * h,
+        t: xt,
+        a: 0.2 + Math.random() * 0.55,
+        s: 3.2 + Math.random() * 4.6,
+        color: pickGold(),
+        ph: rand(0, TAU),
+        sp: rand(0.6, 2.2)
+      });
+    }
+  }
+
+  /* ---------- aurora texture ---------- */
+  function buildAurora() {
+    var tw = Math.max(2, Math.ceil(W * 1.2 * 0.5));
+    var th = Math.max(2, Math.ceil(H * 0.5));
+    var c = document.createElement('canvas');
+    c.width = tw;
+    c.height = th;
+    var g = c.getContext('2d');
+    g.setTransform(0.5, 0, 0, 0.5, 0, 0);
+    var cols = [[40, 220, 160], [80, 130, 255], [255, 198, 120]];
+    for (var i = 0; i < 3; i++) {
+      var cx0 = W * (0.3 + i * 0.24);
+      var cy0 = H * (0.16 + i * 0.09);
+      var rx = H * (0.5 + i * 0.08);
+      var ry = H * (0.15 + i * 0.03);
+      g.save();
+      g.translate(cx0, cy0);
+      g.rotate(-0.3 + i * 0.22);
+      g.scale(1, ry / rx);
+      var gr = g.createRadialGradient(0, 0, 0, 0, 0, rx);
+      gr.addColorStop(0, rgba(cols[i], 0.09));
+      gr.addColorStop(0.45, rgba(cols[i], 0.05));
+      gr.addColorStop(1, rgba(cols[i], 0));
+      g.fillStyle = gr;
+      g.beginPath();
+      g.arc(0, 0, rx, 0, TAU);
+      g.fill();
+      g.restore();
+    }
+    aurora = c;
   }
 
   /* ---------- sky / snow ---------- */
@@ -510,6 +603,16 @@
   }
 
   /* ---------- scene ---------- */
+  function drawAurora(t, alpha) {
+    if (!aurora) return;
+    var drift = Math.sin(t * 0.02) * W * 0.04;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.8 * alpha * (0.85 + 0.15 * Math.sin(t * 0.12));
+    ctx.drawImage(aurora, -W * 0.1 + drift, 0, W * 1.2, H);
+    ctx.restore();
+  }
+
   function drawAmbient(t, alpha) {
     var g = ctx.createRadialGradient(
       tree.cx, tree.top + tree.h * 0.5, 0,
@@ -520,6 +623,18 @@
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
+
+    if (xmasAlpha > 0.01) {
+      var g2 = ctx.createRadialGradient(
+        tree.cx, tree.top + tree.h * 0.42, 0,
+        tree.cx, tree.top + tree.h * 0.42, tree.halfW * 2.5
+      );
+      g2.addColorStop(0, 'rgba(255,200,120,' + (0.11 * xmasAlpha * alpha) + ')');
+      g2.addColorStop(0.5, 'rgba(255,170,90,' + (0.03 * xmasAlpha * alpha) + ')');
+      g2.addColorStop(1, 'rgba(255,170,90,0)');
+      ctx.fillStyle = g2;
+      ctx.fillRect(0, 0, W, H);
+    }
   }
 
   function drawGround(t, alpha) {
@@ -544,7 +659,7 @@
       var rv = clamp(reveal * 1.2 - (1 - p.t) * 0.5, 0, 1);
       if (!rv) continue;
       var tw = 0.5 + 0.5 * Math.sin(t * p.sp + p.ph);
-      ctx.globalAlpha = p.a * (0.7 + 0.3 * tw) * rv;
+      ctx.globalAlpha = p.a * (0.7 + 0.3 * tw) * rv * breathK;
       var s = p.s * (0.95 + 0.1 * tw);
       ctx.drawImage(glowSprite(p.color), p.x - s / 2, p.y - s / 2, s, s);
     }
@@ -559,7 +674,7 @@
       var rv = clamp(reveal * 1.2 - (1 - p.t) * 0.5, 0, 1);
       if (!rv) continue;
       var tw = 0.5 + 0.5 * Math.sin(t * p.sp + p.ph);
-      var a = p.a * (0.6 + 0.4 * tw) * rv;
+      var a = p.a * (0.6 + 0.4 * tw) * rv * breathK;
       if (a < 0.003) continue;
       ctx.globalAlpha = a;
       var s = p.s * (0.9 + 0.15 * tw);
@@ -572,6 +687,7 @@
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     var px = pointer.x, py = pointer.y, nearOn = pointer.active;
+    var burst = clamp(1 - (performance.now() - burstAt) / 900, 0, 1);
     for (var i = 0; i < parts.length; i++) {
       var p = parts[i];
       var rv = clamp(reveal * 1.22 - (1 - p.t) * 0.55, 0, 1);
@@ -583,10 +699,28 @@
         var d2 = dx * dx + dy * dy;
         if (d2 < 16900) near = (1 - d2 / 16900) * 0.6;
       }
-      var a = p.a * (0.52 + 0.48 * tw) * rv * (1 + near);
+      var a = p.a * (0.52 + 0.48 * tw) * rv * (1 + near) * breathK * (1 + burst * 0.8);
       if (a < 0.004) continue;
       ctx.globalAlpha = a > 1 ? 1 : a;
-      var s = p.s * (0.9 + 0.22 * tw + near * 0.25);
+      var s = p.s * (0.9 + 0.22 * tw + near * 0.25 + burst * 0.15);
+      ctx.drawImage(glowSprite(p.color), p.x - s / 2, p.y - s / 2, s, s);
+    }
+    ctx.restore();
+  }
+
+  function drawXmasParts(t, reveal) {
+    if (xmasAlpha < 0.005) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (var i = 0; i < xmasParts.length; i++) {
+      var p = xmasParts[i];
+      var rv = clamp(reveal * 1.2 - (1 - p.t) * 0.5, 0, 1);
+      if (!rv) continue;
+      var tw = 0.5 + 0.5 * Math.sin(t * p.sp + p.ph);
+      var a = p.a * (0.5 + 0.5 * tw) * rv * xmasAlpha * breathK * 1.25;
+      if (a < 0.004) continue;
+      ctx.globalAlpha = a > 1 ? 1 : a;
+      var s = p.s * (0.9 + 0.2 * tw);
       ctx.drawImage(glowSprite(p.color), p.x - s / 2, p.y - s / 2, s, s);
     }
     ctx.restore();
@@ -600,7 +734,7 @@
       var rv = clamp((reveal - 0.55) / 0.45, 0, 1);
       if (!rv) continue;
       var tw = 0.5 + 0.5 * Math.sin(t * p.sp + p.ph);
-      var a = p.a * (0.4 + 0.6 * tw) * rv;
+      var a = p.a * (0.4 + 0.6 * tw) * rv * breathK;
       if (a < 0.004) continue;
       ctx.globalAlpha = a;
       var s = p.s * (0.9 + 0.2 * tw);
@@ -617,7 +751,7 @@
       var rv = clamp(reveal * 1.1 - (1 - p.t) * 0.4, 0, 1);
       if (!rv) continue;
       var wave = Math.pow(0.5 + 0.5 * Math.sin(t * 2.4 - p.t * 20), 3);
-      var a = p.a * (0.22 + 0.78 * wave) * rv;
+      var a = p.a * (0.22 + 0.78 * wave) * rv * breathK * (1 + xmasAlpha * 0.35);
       if (a < 0.004) continue;
       ctx.globalAlpha = a > 1 ? 1 : a;
       var s = p.s * (0.8 + 0.4 * wave);
@@ -630,20 +764,21 @@
     if (reveal <= 0) return;
     var pop = easeOut(clamp(reveal, 0, 1));
     var pulse = 0.5 + 0.5 * Math.sin(t * 2.2);
+    var burst = clamp(1 - (performance.now() - burstAt) / 900, 0, 1);
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    var hs = starC.r * (8 + 4 * pulse) * (0.45 + 0.55 * pop);
-    ctx.globalAlpha = 0.62 * pop * (0.75 + 0.25 * pulse);
+    var hs = starC.r * (8 + 4 * pulse) * (0.45 + 0.55 * pop) * (1 + burst * 0.35);
+    ctx.globalAlpha = 0.62 * pop * (0.75 + 0.25 * pulse) * (1 + burst * 0.7);
     ctx.drawImage(glowSprite(GOLD[1]), starC.x - hs / 2, starC.y - hs / 2, hs, hs);
 
     for (var i = 0; i < starParts.length; i++) {
       var p = starParts[i];
       var tw = 0.5 + 0.5 * Math.sin(t * p.sp + p.ph);
-      var a = p.a * (0.45 + 0.55 * tw) * pop;
+      var a = p.a * (0.45 + 0.55 * tw) * pop * (1 + burst * 0.7);
       if (a < 0.004) continue;
       ctx.globalAlpha = a > 1 ? 1 : a;
-      var s = p.s * (0.85 + 0.3 * tw) * (0.6 + 0.4 * pop);
+      var s = p.s * (0.85 + 0.3 * tw) * (0.6 + 0.4 * pop) * (1 + burst * 0.2);
       ctx.drawImage(glowSprite(p.color), p.x - s / 2, p.y - s / 2, s, s);
     }
 
@@ -737,6 +872,27 @@
     }
     if (fw.length > 1000) fw.splice(0, fw.length - 1000);
     flashes.push({ x: x, y: y, life: 0.26, max: 0.26 });
+    if (flashes.length > 20) flashes.shift();
+  }
+
+  function starBurst() {
+    burstAt = performance.now();
+    var n = 90;
+    for (var i = 0; i < n; i++) {
+      var a = rand(0, TAU);
+      var sp = rand(40, 430);
+      var life = rand(0.8, 1.7);
+      fw.push({
+        x: starC.x, y: starC.y, px: starC.x, py: starC.y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp - 60,
+        life: life, max: life,
+        r: rand(1, 2.4),
+        color: Math.random() < 0.72 ? GOLD[0] : WHITE
+      });
+    }
+    flashes.push({ x: starC.x, y: starC.y, life: 0.45, max: 0.45 });
+    if (fw.length > 1100) fw.splice(0, fw.length - 1100);
     if (flashes.length > 20) flashes.shift();
   }
 
@@ -837,25 +993,43 @@
     ctx.restore();
   }
 
-  /* ---------- countdown ---------- */
+  /* ---------- countdown / christmas mode ---------- */
   function setNum(el, v) {
     if (el.textContent !== String(v)) el.textContent = String(v);
   }
 
-  var xmasSwap = false;
+  function later(delay, fn) {
+    pending.push({ at: performance.now() + delay, fn: fn });
+  }
+
+  function runPending(now) {
+    for (var i = pending.length - 1; i >= 0; i--) {
+      if (now >= pending[i].at) {
+        var f = pending[i].fn;
+        pending.splice(i, 1);
+        try { f(); } catch (e) {}
+      }
+    }
+  }
+
+  function setXmas(on) {
+    if (xmasOn === on) return;
+    xmasOn = on;
+    document.body.classList.toggle('xmas', on);
+    if (on) {
+      later(500, function () { boom(W * 0.3, H * 0.3); });
+      later(850, function () { boom(W * 0.7, H * 0.26); });
+      later(1250, function () { starBurst(); });
+      later(1650, function () { boom(W * 0.5, H * 0.4); });
+      lastAutoBoom = performance.now() - 2500;
+    }
+  }
+
   function updateCountdown() {
     var now = new Date();
-    var isXmas = now.getMonth() === 11 && now.getDate() === 25;
-
-    if (isXmas) {
-      if (!xmasSwap) {
-        xmasSwap = true;
-        cd.innerHTML = '<div class="today">圣诞快乐</div>';
-        layout();
-        buildTree();
-      }
-      return;
-    }
+    var isXmas = forceXmas || (now.getMonth() === 11 && now.getDate() === 25);
+    if (isXmas !== xmasOn) setXmas(isXmas);
+    if (isXmas) return;
 
     var target = new Date(now.getFullYear(), 11, 25, 0, 0, 0);
     if (now.getTime() >= target.getTime()) {
@@ -881,6 +1055,16 @@
     updateSparks(dt);
     updateFw(dt);
     updateShoot(dt);
+
+    var now = performance.now();
+    runPending(now);
+    var target = xmasOn ? 1 : 0;
+    xmasAlpha += (target - xmasAlpha) * Math.min(1, dt * 1.6);
+    breathK = 1 + 0.06 * Math.sin(t * 0.55) + 0.12 * xmasAlpha;
+    if (xmasOn && now - lastAutoBoom > 6000) {
+      lastAutoBoom = now;
+      boom(rand(W * 0.2, W * 0.8), rand(H * 0.16, H * 0.4));
+    }
   }
 
   function draw(t) {
@@ -895,6 +1079,7 @@
 
     ctx.clearRect(0, 0, W, H);
 
+    drawAurora(t, reveal);
     drawStars(t, 1);
     drawSnow(t, true);
     drawAmbient(t, reveal);
@@ -902,6 +1087,7 @@
     drawMist(t, reveal);
     drawDust(t, reveal);
     drawBody(t, reveal);
+    drawXmasParts(t, reveal);
     drawBase(t, reveal);
     drawGarland(t, reveal);
     drawStar(t, starReveal);
@@ -934,6 +1120,7 @@
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     layout();
     buildTree();
+    buildAurora();
     initSnow();
     initStars();
     last = 0;
@@ -968,6 +1155,12 @@
   });
 
   window.addEventListener('pointerdown', function (e) {
+    var dx = e.clientX - starC.x;
+    var dy = e.clientY - starC.y;
+    if (dx * dx + dy * dy < starC.r * starC.r * 5) {
+      starBurst();
+      return;
+    }
     boom(e.clientX, e.clientY);
   }, { passive: true });
 
